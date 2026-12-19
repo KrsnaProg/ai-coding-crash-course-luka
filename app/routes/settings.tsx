@@ -11,13 +11,17 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
-import { UserRole } from "~/db/schema";
+import { Gender, UserRole } from "~/db/schema";
+import { GenderRadioGroup } from "~/components/gender-radio-group";
 import { AlertTriangle } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
 
 const settingsSchema = z.object({
   name: z.string().trim().min(1, "Name cannot be empty."),
   bio: z.string().trim().optional(),
+  gender: z.nativeEnum(Gender, {
+    errorMap: () => ({ message: "Please select your gender" }),
+  }),
 });
 
 export function meta() {
@@ -49,6 +53,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       email: currentUser.email,
       bio: currentUser.bio,
       role: currentUser.role,
+      gender: currentUser.gender,
     },
   };
 }
@@ -72,9 +77,9 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: parsed.errors }, { status: 400 });
   }
 
-  const { name, bio } = parsed.data;
+  const { name, bio, gender } = parsed.data;
 
-  updateUser(currentUser.id, name, currentUser.email, bio || null);
+  updateUser(currentUser.id, name, currentUser.email, bio || null, gender);
   return { success: true };
 }
 
@@ -141,6 +146,7 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
                 Email cannot be changed.
               </p>
             </div>
+            <GenderRadioGroup defaultValue={user.gender} required />
             {user.role === UserRole.Instructor && (
               <div className="space-y-2">
                 <Label htmlFor="bio">Bio</Label>

@@ -5,6 +5,7 @@ import {
   courses,
   enrollments,
   Gender,
+  genders,
   lessonProgress,
   lessons,
   LessonProgressStatus,
@@ -54,7 +55,7 @@ export type CourseAnalytics = CourseMetrics & {
   status: CourseStatus;
 };
 
-export type GenderCounts = { female: number; male: number };
+export type GenderCounts = Record<Gender, number>;
 
 export type GenderBreakdown = {
   /** Distinct students across all owned courses — each counted once. */
@@ -157,34 +158,37 @@ function getStudentCounts(courseIds: number[]) {
 }
 
 function getSecondsWatched(courseIds: number[]) {
-  // Furthest position reached by each student in each lesson, so repeated
-  // events for the same student and lesson are counted once.
+  // Furthest position reached by each student in each lesson of these
+  // courses, so repeated events for the same student and lesson are counted
+  // once. Filtering to the courses here keeps the grouping off other
+  // instructors' events.
   const furthest = db
     .select({
-      lessonId: videoWatchEvents.lessonId,
+      courseId: modules.courseId,
+      durationMinutes: lessons.durationMinutes,
       furthestSeconds: sql<number>`max(${videoWatchEvents.positionSeconds})`.as(
         "furthest_seconds"
       ),
     })
     .from(videoWatchEvents)
+    .innerJoin(lessons, eq(lessons.id, videoWatchEvents.lessonId))
+    .innerJoin(modules, eq(modules.id, lessons.moduleId))
+    .where(inArray(modules.courseId, courseIds))
     .groupBy(videoWatchEvents.userId, videoWatchEvents.lessonId)
     .as("furthest");
 
   const rows = db
     .select({
-      courseId: modules.courseId,
+      courseId: furthest.courseId,
       total: sql<number>`sum(
         case
-          when ${lessons.durationMinutes} is null then ${furthest.furthestSeconds}
-          else min(${furthest.furthestSeconds}, ${lessons.durationMinutes} * 60)
+          when ${furthest.durationMinutes} is null then ${furthest.furthestSeconds}
+          else min(${furthest.furthestSeconds}, ${furthest.durationMinutes} * 60)
         end
       )`,
     })
     .from(furthest)
-    .innerJoin(lessons, eq(lessons.id, furthest.lessonId))
-    .innerJoin(modules, eq(modules.id, lessons.moduleId))
-    .where(inArray(modules.courseId, courseIds))
-    .groupBy(modules.courseId)
+    .groupBy(furthest.courseId)
     .all();
 
   return new Map(rows.map((row) => [row.courseId, row.total]));
@@ -221,41 +225,50 @@ function getRevenue(courseIds: number[]) {
   return new Map(rows.map((row) => [row.courseId, row.total]));
 }
 
-const femaleCount = sql<number>`count(distinct case when ${users.gender} = ${Gender.Female} then ${users.id} end)`;
-const maleCount = sql<number>`count(distinct case when ${users.gender} = ${Gender.Male} then ${users.id} end)`;
+function emptyGenderCounts(): GenderCounts {
+  return Object.fromEntries(
+    genders.map((gender) => [gender, 0])
+  ) as GenderCounts;
+}
 
 function getGenderBreakdown(courseIds: number[]): GenderBreakdown {
-  if (courseIds.length === 0) {
-    return { all: { female: 0, male: 0 }, byCourse: [] };
-  }
+  const studentsByGender = sql<number>`count(distinct ${users.id})`;
 
   const perCourse = db
     .select({
       courseId: enrollments.courseId,
-      female: femaleCount,
-      male: maleCount,
+      gender: users.gender,
+      count: studentsByGender,
     })
     .from(enrollments)
     .innerJoin(users, eq(users.id, enrollments.userId))
     .where(inArray(enrollments.courseId, courseIds))
-    .groupBy(enrollments.courseId)
+    .groupBy(enrollments.courseId, users.gender)
     .all();
 
-  const all = db
-    .select({ female: femaleCount, male: maleCount })
+  const overall = db
+    .select({ gender: users.gender, count: studentsByGender })
     .from(enrollments)
     .innerJoin(users, eq(users.id, enrollments.userId))
     .where(inArray(enrollments.courseId, courseIds))
-    .get();
+    .groupBy(users.gender)
+    .all();
 
-  const byCourseId = new Map(perCourse.map((row) => [row.courseId, row]));
+  const all = emptyGenderCounts();
+  for (const row of overall) all[row.gender] = row.count;
+
+  const byCourseId = new Map(
+    courseIds.map((courseId) => [courseId, emptyGenderCounts()])
+  );
+  for (const row of perCourse) {
+    byCourseId.get(row.courseId)![row.gender] = row.count;
+  }
 
   return {
-    all: { female: all?.female ?? 0, male: all?.male ?? 0 },
+    all,
     byCourse: courseIds.map((courseId) => ({
       courseId,
-      female: byCourseId.get(courseId)?.female ?? 0,
-      male: byCourseId.get(courseId)?.male ?? 0,
+      ...byCourseId.get(courseId)!,
     })),
   };
 }
@@ -271,23 +284,27 @@ export function getInstructorAnalytics(
     .all();
 
   const courseIds = ownedCourses.map((course) => course.id);
-  const hasCourses = courseIds.length > 0;
 
-  const studentCounts = hasCourses
-    ? getStudentCounts(courseIds)
-    : new Map<number, number>();
-  const secondsWatched = hasCourses
-    ? getSecondsWatched(courseIds)
-    : new Map<number, number>();
-  const ratingAggregates = hasCourses
-    ? getRatingAggregates(courseIds)
-    : new Map<number, RatingAggregate>();
-  const revenue = hasCourses
-    ? getRevenue(courseIds)
-    : new Map<number, number>();
-  const completedCounts = hasCourses
-    ? getCompletedCounts(courseIds)
-    : new Map<number, number>();
+  // `inArray` with an empty list is pointless work, so skip the queries.
+  if (courseIds.length === 0) {
+    return {
+      totals: {
+        students: 0,
+        secondsWatched: 0,
+        rating: toRatingSummary({ sum: 0, count: 0 }),
+        completion: toCompletionSummary(0, 0),
+        revenueCents: 0,
+      },
+      courses: [],
+      gender: { all: emptyGenderCounts(), byCourse: [] },
+    };
+  }
+
+  const studentCounts = getStudentCounts(courseIds);
+  const secondsWatched = getSecondsWatched(courseIds);
+  const ratingAggregates = getRatingAggregates(courseIds);
+  const revenue = getRevenue(courseIds);
+  const completedCounts = getCompletedCounts(courseIds);
 
   const totalRating: RatingAggregate = { sum: 0, count: 0 };
   let totalStudents = 0;

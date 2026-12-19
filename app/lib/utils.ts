@@ -6,8 +6,9 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /**
- * Format a price in cents to a display string.
- * 0 or null/undefined → "Free", otherwise "$X.XX".
+ * Format a course price in cents for a storefront label.
+ * 0 or null/undefined → "Free", otherwise "$X.XX" (no thousands separators).
+ * For money amounts such as revenue, use formatCurrency instead.
  */
 export function formatPrice(cents: number | null | undefined): string {
   if (!cents) return "Free";
@@ -84,4 +85,16 @@ export function formatCurrency(cents: number): string {
     style: "currency",
     currency: "USD",
   }).format(cents / 100);
+}
+
+/**
+ * Whole minutes, switching to hours with one decimal once the unrounded time
+ * passes 120 minutes,
+ * e.g. 2700 → "45 min", 45000 → "12.5 h".
+ */
+export function formatWatchTime(seconds: number): string {
+  if (seconds <= 120 * 60) {
+    return `${Math.round(seconds / 60).toLocaleString("en-US")} min`;
+  }
+  return `${(seconds / 3600).toFixed(1)} h`;
 }

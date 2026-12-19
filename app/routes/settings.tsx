@@ -11,7 +11,8 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
-import { Gender, UserRole } from "~/db/schema";
+import { UserRole } from "~/db/schema";
+import { genderField } from "~/lib/gender";
 import { GenderRadioGroup } from "~/components/gender-radio-group";
 import { AlertTriangle } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
@@ -19,9 +20,7 @@ import { data, isRouteErrorResponse, Link } from "react-router";
 const settingsSchema = z.object({
   name: z.string().trim().min(1, "Name cannot be empty."),
   bio: z.string().trim().optional(),
-  gender: z.nativeEnum(Gender, {
-    errorMap: () => ({ message: "Please select your gender" }),
-  }),
+  gender: genderField,
 });
 
 export function meta() {
@@ -87,13 +86,16 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
   const { user } = loaderData;
   const fetcher = useFetcher();
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const genderError: string | undefined = fetcher.data?.errors?.gender;
 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.success) {
       toast.success("Profile updated successfully.");
     }
     if (fetcher.state === "idle" && fetcher.data?.errors) {
-      const firstError = Object.values(fetcher.data.errors)[0] as string | undefined;
+      // Gender errors render inline next to the field instead.
+      const { gender: _gender, ...otherErrors } = fetcher.data.errors;
+      const firstError = Object.values(otherErrors)[0] as string | undefined;
       if (firstError) toast.error(firstError);
     }
   }, [fetcher.state, fetcher.data]);
@@ -146,7 +148,15 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
                 Email cannot be changed.
               </p>
             </div>
-            <GenderRadioGroup defaultValue={user.gender} required />
+            <div>
+              <GenderRadioGroup
+                defaultValue={user.gender}
+                invalid={!!genderError}
+              />
+              {genderError && (
+                <p className="mt-1 text-sm text-destructive">{genderError}</p>
+              )}
+            </div>
             {user.role === UserRole.Instructor && (
               <div className="space-y-2">
                 <Label htmlFor="bio">Bio</Label>

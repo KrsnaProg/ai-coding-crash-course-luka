@@ -3,7 +3,8 @@ import { redirect, data } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/signup";
 import { getUserByEmail, createUser } from "~/services/userService";
-import { Gender, UserRole } from "~/db/schema";
+import { UserRole } from "~/db/schema";
+import { genderField } from "~/lib/gender";
 import { setCurrentUserId, getCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
 import { Button } from "~/components/ui/button";
@@ -19,9 +20,7 @@ const signupSchema = z.object({
     .toLowerCase()
     .min(1, "Email is required.")
     .email("Please enter a valid email address."),
-  gender: z.nativeEnum(Gender, {
-    errorMap: () => ({ message: "Please select your gender" }),
-  }),
+  gender: genderField,
 });
 
 export function meta() {

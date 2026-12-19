@@ -39,6 +39,7 @@ export function seedBaseData(testDb: ReturnType<typeof createTestDb>) {
       name: "Test User",
       email: "test@example.com",
       role: schema.UserRole.Student,
+      gender: schema.Gender.Female,
     })
     .returning()
     .get();
@@ -49,6 +50,7 @@ export function seedBaseData(testDb: ReturnType<typeof createTestDb>) {
       name: "Test Instructor",
       email: "instructor@example.com",
       role: schema.UserRole.Instructor,
+      gender: schema.Gender.Male,
     })
     .returning()
     .get();

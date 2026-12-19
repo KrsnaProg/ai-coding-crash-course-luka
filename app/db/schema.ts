@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   sqliteTable,
   text,
@@ -5,6 +6,7 @@ import {
   real,
   index,
   uniqueIndex,
+  check,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
 
@@ -12,6 +14,11 @@ export enum UserRole {
   Student = "student",
   Instructor = "instructor",
   Admin = "admin",
+}
+
+export enum Gender {
+  Female = "female",
+  Male = "male",
 }
 
 export enum CourseStatus {
@@ -38,17 +45,24 @@ export enum TeamMemberRole {
 
 // ─── Tables ───
 
-export const users = sqliteTable("users", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  role: text("role").notNull().$type<UserRole>(),
-  avatarUrl: text("avatar_url"),
-  bio: text("bio"),
-  createdAt: text("created_at")
-    .notNull()
-    .$defaultFn(() => new Date().toISOString()),
-});
+export const users = sqliteTable(
+  "users",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    role: text("role").notNull().$type<UserRole>(),
+    gender: text("gender").notNull().$type<Gender>(),
+    avatarUrl: text("avatar_url"),
+    bio: text("bio"),
+    createdAt: text("created_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (table) => [
+    check("users_gender_check", sql`${table.gender} IN ('female', 'male')`),
+  ]
+);
 
 export const categories = sqliteTable("categories", {
   id: integer("id").primaryKey({ autoIncrement: true }),

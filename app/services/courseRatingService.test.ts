@@ -24,7 +24,12 @@ import {
 function createStudent(name: string, email: string) {
   return testDb
     .insert(schema.users)
-    .values({ name, email, role: schema.UserRole.Student })
+    .values({
+      name,
+      email,
+      role: schema.UserRole.Student,
+      gender: schema.Gender.Female,
+    })
     .returning()
     .get();
 }

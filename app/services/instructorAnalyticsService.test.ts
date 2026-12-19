@@ -1,0 +1,212 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { createTestDb, seedBaseData } from "~/test/setup";
+import * as schema from "~/db/schema";
+
+let testDb: ReturnType<typeof createTestDb>;
+let base: ReturnType<typeof seedBaseData>;
+
+vi.mock("~/db", () => ({
+  get db() {
+    return testDb;
+  },
+}));
+
+// Import after mock so the modules pick up our test db
+import { getInstructorAnalytics } from "./instructorAnalyticsService";
+import { createUser } from "./userService";
+import { enrollUser } from "./enrollmentService";
+import { rateCourse } from "./courseRatingService";
+import { createPurchase, createTeamPurchase } from "./purchaseService";
+
+function createStudent(name: string, email: string) {
+  return createUser(name, email, schema.UserRole.Student, null);
+}
+
+function createCourse(
+  title: string,
+  slug: string,
+  instructorId = base.instructor.id,
+  status = schema.CourseStatus.Published
+) {
+  return testDb
+    .insert(schema.courses)
+    .values({
+      title,
+      slug,
+      description: "Another course",
+      salesCopy: "Sales copy for another course.",
+      instructorId,
+      categoryId: base.category.id,
+      status,
+    })
+    .returning()
+    .get();
+}
+
+function courseEntry(
+  analytics: ReturnType<typeof getInstructorAnalytics>,
+  courseId: number
+) {
+  const entry = analytics.courses.find((c) => c.id === courseId);
+  if (!entry) throw new Error(`Course ${courseId} missing from analytics`);
+  return entry;
+}
+
+describe("instructorAnalyticsService", () => {
+  beforeEach(() => {
+    testDb = createTestDb();
+    base = seedBaseData(testDb);
+  });
+
+  describe("students", () => {
+    it("counts enrollments per course and totals them, counting a student in two courses twice", () => {
+      const second = createCourse("Second Course", "second-course");
+      const other = createStudent("Other Student", "other@example.com");
+
+      enrollUser(base.user.id, base.course.id, false, false);
+      enrollUser(other.id, base.course.id, false, false);
+      enrollUser(base.user.id, second.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).students).toBe(2);
+      expect(courseEntry(analytics, second.id).students).toBe(1);
+      expect(analytics.totals.students).toBe(3);
+    });
+  });
+
+  describe("rating", () => {
+    it("gives the average and count per course, and averages the totals over individual ratings", () => {
+      const second = createCourse("Second Course", "second-course");
+      const s2 = createStudent("Student Two", "s2@example.com");
+      const s3 = createStudent("Student Three", "s3@example.com");
+
+      // Course 1: one 5-star rating. Course 2: 1, 2 and 3 stars (avg 2).
+      rateCourse(base.user.id, base.course.id, 5);
+      rateCourse(base.user.id, second.id, 1);
+      rateCourse(s2.id, second.id, 2);
+      rateCourse(s3.id, second.id, 3);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).rating).toEqual({
+        average: 5,
+        count: 1,
+      });
+      expect(courseEntry(analytics, second.id).rating).toEqual({
+        average: 2,
+        count: 3,
+      });
+      // (5 + 1 + 2 + 3) / 4 = 2.75 → 2.8, not (5 + 2) / 2 = 3.5
+      expect(analytics.totals.rating).toEqual({ average: 2.8, count: 4 });
+    });
+
+    it("gives a null average for a course with no ratings", () => {
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).rating).toEqual({
+        average: null,
+        count: 0,
+      });
+      expect(analytics.totals.rating).toEqual({ average: null, count: 0 });
+    });
+  });
+
+  describe("revenue", () => {
+    it("sums the amount actually paid, including team purchases", () => {
+      const second = createCourse("Second Course", "second-course");
+      const buyer = createStudent("Team Buyer", "buyer@example.com");
+
+      createPurchase(base.user.id, base.course.id, 4999, "US");
+      createPurchase(buyer.id, base.course.id, 1250, "IN"); // discounted PPP
+      createTeamPurchase(buyer.id, second.id, 20000, "US", 5);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).revenueCents).toBe(6249);
+      expect(courseEntry(analytics, second.id).revenueCents).toBe(20000);
+      expect(analytics.totals.revenueCents).toBe(26249);
+    });
+  });
+
+  describe("ownership", () => {
+    it("excludes other instructors' courses and the data on them", () => {
+      const otherInstructor = createUser(
+        "Other Instructor",
+        "other-instructor@example.com",
+        schema.UserRole.Instructor,
+        null
+      );
+      const foreign = createCourse(
+        "Foreign Course",
+        "foreign-course",
+        otherInstructor.id
+      );
+      enrollUser(base.user.id, foreign.id, false, false);
+      rateCourse(base.user.id, foreign.id, 1);
+      createPurchase(base.user.id, foreign.id, 9999, "US");
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.courses.map((c) => c.id)).toEqual([base.course.id]);
+      expect(analytics.totals).toEqual({
+        students: 0,
+        rating: { average: null, count: 0 },
+        revenueCents: 0,
+      });
+    });
+  });
+
+  describe("course status", () => {
+    it("includes draft and archived courses, with zeros for a draft", () => {
+      const draft = createCourse(
+        "Draft Course",
+        "draft-course",
+        base.instructor.id,
+        schema.CourseStatus.Draft
+      );
+      const archived = createCourse(
+        "Archived Course",
+        "archived-course",
+        base.instructor.id,
+        schema.CourseStatus.Archived
+      );
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, draft.id)).toEqual({
+        id: draft.id,
+        title: "Draft Course",
+        status: schema.CourseStatus.Draft,
+        students: 0,
+        rating: { average: null, count: 0 },
+        revenueCents: 0,
+      });
+      expect(courseEntry(analytics, archived.id).status).toBe(
+        schema.CourseStatus.Archived
+      );
+    });
+  });
+
+  describe("an instructor with no courses", () => {
+    it("gets empty courses and zero totals", () => {
+      const newInstructor = createUser(
+        "New Instructor",
+        "new-instructor@example.com",
+        schema.UserRole.Instructor,
+        null
+      );
+
+      const analytics = getInstructorAnalytics(newInstructor.id);
+
+      expect(analytics).toEqual({
+        totals: {
+          students: 0,
+          rating: { average: null, count: 0 },
+          revenueCents: 0,
+        },
+        courses: [],
+      });
+    });
+  });
+});

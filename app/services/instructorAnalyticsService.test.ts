@@ -17,6 +17,9 @@ import { createUser, updateUser } from "./userService";
 import { enrollUser } from "./enrollmentService";
 import { rateCourse } from "./courseRatingService";
 import { createPurchase, createTeamPurchase } from "./purchaseService";
+import { createModule } from "./moduleService";
+import { createLesson } from "./lessonService";
+import { markLessonComplete, markLessonInProgress } from "./progressService";
 
 function createStudent(
   name: string,
@@ -45,6 +48,13 @@ function createCourse(
     })
     .returning()
     .get();
+}
+
+function createLessons(courseId: number, count: number) {
+  const mod = createModule(courseId, "Module", null);
+  return Array.from({ length: count }, (_, i) =>
+    createLesson(mod.id, `Lesson ${i + 1}`, null, null, null, null)
+  );
 }
 
 function courseEntry(
@@ -139,6 +149,91 @@ describe("instructorAnalyticsService", () => {
       expect(courseEntry(analytics, base.course.id).revenueCents).toBe(6249);
       expect(courseEntry(analytics, second.id).revenueCents).toBe(20000);
       expect(analytics.totals.revenueCents).toBe(26249);
+    });
+  });
+
+  describe("completion", () => {
+    it("counts an enrollment as completed when every lesson in the course is completed", () => {
+      const lessons = createLessons(base.course.id, 2);
+      enrollUser(base.user.id, base.course.id, false, false);
+      for (const lesson of lessons) markLessonComplete(base.user.id, lesson.id);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).completion).toEqual({
+        completed: 1,
+        rate: 1,
+      });
+    });
+
+    it("doesn't count partial progress — some lessons completed, or in progress", () => {
+      const [first, second] = createLessons(base.course.id, 2);
+      const inProgress = createStudent("In Progress", "ip@example.com");
+      enrollUser(base.user.id, base.course.id, false, false);
+      enrollUser(inProgress.id, base.course.id, false, false);
+      markLessonComplete(base.user.id, first.id);
+      markLessonComplete(inProgress.id, first.id);
+      markLessonInProgress(inProgress.id, second.id);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).completion).toEqual({
+        completed: 0,
+        rate: 0,
+      });
+    });
+
+    it("gives no rate for a course with no enrollments", () => {
+      createLessons(base.course.id, 1);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).completion).toEqual({
+        completed: 0,
+        rate: null,
+      });
+    });
+
+    it("never counts a course with zero lessons as completed", () => {
+      enrollUser(base.user.id, base.course.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).completion).toEqual({
+        completed: 0,
+        rate: 0,
+      });
+    });
+
+    it("takes the overall rate across enrollments, not as an average of course rates", () => {
+      // Course 1: 1 of 1 completed (100%). Course 2: 0 of 3 completed (0%).
+      // Overall: 1 of 4 = 25%, not (100% + 0%) / 2 = 50%.
+      const second = createCourse("Second Course", "second-course");
+      const [lesson] = createLessons(base.course.id, 1);
+      createLessons(second.id, 1);
+      const s2 = createStudent("Student Two", "s2@example.com");
+      const s3 = createStudent("Student Three", "s3@example.com");
+
+      enrollUser(base.user.id, base.course.id, false, false);
+      markLessonComplete(base.user.id, lesson.id);
+      enrollUser(base.user.id, second.id, false, false);
+      enrollUser(s2.id, second.id, false, false);
+      enrollUser(s3.id, second.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).completion).toEqual({
+        completed: 1,
+        rate: 1,
+      });
+      expect(courseEntry(analytics, second.id).completion).toEqual({
+        completed: 0,
+        rate: 0,
+      });
+      expect(analytics.totals.completion).toEqual({
+        completed: 1,
+        rate: 0.25,
+      });
     });
   });
 
@@ -256,6 +351,7 @@ describe("instructorAnalyticsService", () => {
       expect(analytics.totals).toEqual({
         students: 0,
         rating: { average: null, count: 0 },
+        completion: { completed: 0, rate: null },
         revenueCents: 0,
       });
     });
@@ -284,6 +380,7 @@ describe("instructorAnalyticsService", () => {
         status: schema.CourseStatus.Draft,
         students: 0,
         rating: { average: null, count: 0 },
+        completion: { completed: 0, rate: null },
         revenueCents: 0,
       });
       expect(courseEntry(analytics, archived.id).status).toBe(
@@ -308,6 +405,7 @@ describe("instructorAnalyticsService", () => {
         totals: {
           students: 0,
           rating: { average: null, count: 0 },
+          completion: { completed: 0, rate: null },
           revenueCents: 0,
         },
         courses: [],

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "~/db";
-import { users, UserRole } from "~/db/schema";
+import { users, UserRole, Gender } from "~/db/schema";
 
 // ─── User Service ───
 // Handles user CRUD operations and role management.
@@ -26,11 +26,12 @@ export function createUser(
   name: string,
   email: string,
   role: UserRole,
-  avatarUrl: string | null
+  avatarUrl: string | null,
+  gender: Gender
 ) {
   return db
     .insert(users)
-    .values({ name, email, role, avatarUrl })
+    .values({ name, email, role, avatarUrl, gender })
     .returning()
     .get();
 }
@@ -39,11 +40,12 @@ export function updateUser(
   id: number,
   name: string,
   email: string,
-  bio: string | null
+  bio: string | null,
+  gender: Gender
 ) {
   return db
     .update(users)
-    .set({ name, email, bio })
+    .set({ name, email, bio, gender })
     .where(eq(users.id, id))
     .returning()
     .get();

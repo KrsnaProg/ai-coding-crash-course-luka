@@ -88,7 +88,10 @@ export async function action({ request }: Route.ActionArgs) {
   if (intent === "update-user") {
     const { userId, name, email } = parsed.data;
     const user = getUserById(userId);
-    updateUser(userId, name, email, user?.bio ?? null);
+    if (!user) {
+      return data({ error: "User not found." }, { status: 404 });
+    }
+    updateUser(userId, name, email, user.bio, user.gender);
     return { success: true };
   }
 

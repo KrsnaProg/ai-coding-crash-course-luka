@@ -183,6 +183,7 @@ describe("enrollmentService", () => {
           name: "Student Two",
           email: "student2@example.com",
           role: schema.UserRole.Student,
+          gender: schema.Gender.Male,
         })
         .returning()
         .get();

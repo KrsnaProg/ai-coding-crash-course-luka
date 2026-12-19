@@ -54,6 +54,7 @@ function createRedeemer() {
       name: "Redeemer",
       email: "redeemer@example.com",
       role: schema.UserRole.Student,
+      gender: schema.Gender.Male,
     })
     .returning()
     .get();
@@ -212,6 +213,7 @@ describe("couponService", () => {
           name: "Another User",
           email: "another@example.com",
           role: schema.UserRole.Student,
+          gender: schema.Gender.Male,
         })
         .returning()
         .get();

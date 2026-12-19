@@ -4,11 +4,13 @@ import {
   courseRatings,
   courses,
   enrollments,
+  Gender,
   lessonProgress,
   lessons,
   LessonProgressStatus,
   modules,
   purchases,
+  users,
   type CourseStatus,
 } from "~/db/schema";
 
@@ -46,9 +48,19 @@ export type CourseAnalytics = CourseMetrics & {
   status: CourseStatus;
 };
 
+export type GenderCounts = { female: number; male: number };
+
+export type GenderBreakdown = {
+  /** Distinct students across all owned courses — each counted once. */
+  all: GenderCounts;
+  /** One entry per owned course, in the same order as `courses`. */
+  byCourse: (GenderCounts & { courseId: number })[];
+};
+
 export type InstructorAnalytics = {
   totals: CourseMetrics;
   courses: CourseAnalytics[];
+  gender: GenderBreakdown;
 };
 
 type RatingAggregate = { sum: number; count: number };
@@ -169,6 +181,45 @@ function getRevenue(courseIds: number[]) {
   return new Map(rows.map((row) => [row.courseId, row.total]));
 }
 
+const femaleCount = sql<number>`count(distinct case when ${users.gender} = ${Gender.Female} then ${users.id} end)`;
+const maleCount = sql<number>`count(distinct case when ${users.gender} = ${Gender.Male} then ${users.id} end)`;
+
+function getGenderBreakdown(courseIds: number[]): GenderBreakdown {
+  if (courseIds.length === 0) {
+    return { all: { female: 0, male: 0 }, byCourse: [] };
+  }
+
+  const perCourse = db
+    .select({
+      courseId: enrollments.courseId,
+      female: femaleCount,
+      male: maleCount,
+    })
+    .from(enrollments)
+    .innerJoin(users, eq(users.id, enrollments.userId))
+    .where(inArray(enrollments.courseId, courseIds))
+    .groupBy(enrollments.courseId)
+    .all();
+
+  const all = db
+    .select({ female: femaleCount, male: maleCount })
+    .from(enrollments)
+    .innerJoin(users, eq(users.id, enrollments.userId))
+    .where(inArray(enrollments.courseId, courseIds))
+    .get();
+
+  const byCourseId = new Map(perCourse.map((row) => [row.courseId, row]));
+
+  return {
+    all: { female: all?.female ?? 0, male: all?.male ?? 0 },
+    byCourse: courseIds.map((courseId) => ({
+      courseId,
+      female: byCourseId.get(courseId)?.female ?? 0,
+      male: byCourseId.get(courseId)?.male ?? 0,
+    })),
+  };
+}
+
 export function getInstructorAnalytics(
   instructorId: number
 ): InstructorAnalytics {
@@ -229,5 +280,6 @@ export function getInstructorAnalytics(
       revenueCents: totalRevenueCents,
     },
     courses: courseAnalytics,
+    gender: getGenderBreakdown(courseIds),
   };
 }

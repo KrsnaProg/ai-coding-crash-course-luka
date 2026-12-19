@@ -4,11 +4,13 @@ import { z } from "zod";
 import type { Route } from "./+types/signup";
 import { getUserByEmail, createUser } from "~/services/userService";
 import { UserRole } from "~/db/schema";
+import { genderField } from "~/lib/gender";
 import { setCurrentUserId, getCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
+import { GenderRadioGroup } from "~/components/gender-radio-group";
 
 const signupSchema = z.object({
   name: z.string().trim().min(1, "Name is required."),
@@ -18,6 +20,7 @@ const signupSchema = z.object({
     .toLowerCase()
     .min(1, "Email is required.")
     .email("Please enter a valid email address."),
+  gender: genderField,
 });
 
 export function meta() {
@@ -48,13 +51,14 @@ export async function action({ request, url }: Route.ActionArgs) {
         values: {
           name: String(formData.get("name") ?? ""),
           email: String(formData.get("email") ?? ""),
+          gender: String(formData.get("gender") ?? ""),
         },
       },
       { status: 400 }
     );
   }
 
-  const { name, email } = parsed.data;
+  const { name, email, gender } = parsed.data;
 
   const redirectTo = url.searchParams.get("redirectTo");
   const destination = redirectTo && redirectTo.startsWith("/") ? redirectTo : "/courses";
@@ -69,7 +73,7 @@ export async function action({ request, url }: Route.ActionArgs) {
   }
 
   // Create new user as student
-  const newUser = createUser(name, email, UserRole.Student, null);
+  const newUser = createUser(name, email, UserRole.Student, null, gender);
   const cookie = await setCurrentUserId(request, newUser.id);
   throw redirect(destination, {
     headers: { "Set-Cookie": cookie },
@@ -139,6 +143,18 @@ export default function SignUp() {
                 {actionData?.errors?.email && (
                   <p className="mt-1 text-sm text-destructive">
                     {actionData.errors.email}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <GenderRadioGroup
+                  defaultValue={actionData?.values?.gender}
+                  invalid={!!actionData?.errors?.gender}
+                />
+                {actionData?.errors?.gender && (
+                  <p className="mt-1 text-sm text-destructive">
+                    {actionData.errors.gender}
                   </p>
                 )}
               </div>

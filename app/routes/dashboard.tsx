@@ -3,6 +3,10 @@ import type { Route } from "./+types/dashboard";
 import { getUserEnrolledCourses } from "~/services/enrollmentService";
 import { calculateProgress, getCompletedLessonCount, getTotalLessonCount, getNextIncompleteLesson } from "~/services/progressService";
 import { getCurrentUserId } from "~/lib/session";
+import { getUserById } from "~/services/userService";
+import { getInstructorAnalytics } from "~/services/instructorAnalyticsService";
+import { InstructorAnalyticsView } from "~/components/instructor-analytics";
+import { UserRole } from "~/db/schema";
 import { Card, CardContent, CardFooter, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -24,6 +28,15 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw data("Select a user from the DevUI panel to view your dashboard.", {
       status: 401,
     });
+  }
+
+  const user = getUserById(currentUserId);
+
+  if (user?.role === UserRole.Instructor) {
+    return {
+      view: "instructor" as const,
+      analytics: getInstructorAnalytics(currentUserId),
+    };
   }
 
   const enrolledCourses = getUserEnrolledCourses(currentUserId);
@@ -59,7 +72,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const completedCourses = coursesWithProgress.filter((c) => c.isCompleted);
   const inProgressCourses = coursesWithProgress.filter((c) => !c.isCompleted);
 
-  return { inProgressCourses, completedCourses };
+  return { view: "student" as const, inProgressCourses, completedCourses };
 }
 
 function DashboardCardSkeleton() {
@@ -102,6 +115,10 @@ export function HydrateFallback() {
 }
 
 export default function Dashboard({ loaderData }: Route.ComponentProps) {
+  if (loaderData.view === "instructor") {
+    return <InstructorAnalyticsView analytics={loaderData.analytics} />;
+  }
+
   const { inProgressCourses, completedCourses } = loaderData;
   const totalCourses = inProgressCourses.length + completedCourses.length;
 

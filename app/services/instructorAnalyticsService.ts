@@ -1,0 +1,148 @@
+import { eq, inArray, sql } from "drizzle-orm";
+import { db } from "~/db";
+import {
+  courseRatings,
+  courses,
+  enrollments,
+  purchases,
+  type CourseStatus,
+} from "~/db/schema";
+
+// ─── Instructor Analytics Service ───
+// Aggregate metrics across the courses an instructor owns, for the
+// instructor dashboard. Every metric is fetched with one grouped query, so the
+// query count doesn't grow with the number of courses or students.
+// Uses positional parameters (project convention).
+
+export type RatingSummary = {
+  /** Mean stars rounded to 1dp, or null when there are no ratings. */
+  average: number | null;
+  count: number;
+};
+
+export type CourseMetrics = {
+  /** Enrollments — a student in two courses counts twice in the totals. */
+  students: number;
+  rating: RatingSummary;
+  /** Sum of amounts actually paid, in cents (team purchases included). */
+  revenueCents: number;
+};
+
+export type CourseAnalytics = CourseMetrics & {
+  id: number;
+  title: string;
+  status: CourseStatus;
+};
+
+export type InstructorAnalytics = {
+  totals: CourseMetrics;
+  courses: CourseAnalytics[];
+};
+
+type RatingAggregate = { sum: number; count: number };
+
+function roundToOneDecimal(value: number) {
+  return Math.round(value * 10) / 10;
+}
+
+function toRatingSummary({ sum, count }: RatingAggregate): RatingSummary {
+  return {
+    average: count === 0 ? null : roundToOneDecimal(sum / count),
+    count,
+  };
+}
+
+function getStudentCounts(courseIds: number[]) {
+  const rows = db
+    .select({ courseId: enrollments.courseId, count: sql<number>`count(*)` })
+    .from(enrollments)
+    .where(inArray(enrollments.courseId, courseIds))
+    .groupBy(enrollments.courseId)
+    .all();
+
+  return new Map(rows.map((row) => [row.courseId, row.count]));
+}
+
+function getRatingAggregates(courseIds: number[]) {
+  const rows = db
+    .select({
+      courseId: courseRatings.courseId,
+      sum: sql<number>`sum(${courseRatings.rating})`,
+      count: sql<number>`count(*)`,
+    })
+    .from(courseRatings)
+    .where(inArray(courseRatings.courseId, courseIds))
+    .groupBy(courseRatings.courseId)
+    .all();
+
+  return new Map<number, RatingAggregate>(
+    rows.map((row) => [row.courseId, { sum: row.sum, count: row.count }])
+  );
+}
+
+function getRevenue(courseIds: number[]) {
+  const rows = db
+    .select({
+      courseId: purchases.courseId,
+      total: sql<number>`sum(${purchases.amountPaid})`,
+    })
+    .from(purchases)
+    .where(inArray(purchases.courseId, courseIds))
+    .groupBy(purchases.courseId)
+    .all();
+
+  return new Map(rows.map((row) => [row.courseId, row.total]));
+}
+
+export function getInstructorAnalytics(
+  instructorId: number
+): InstructorAnalytics {
+  const ownedCourses = db
+    .select({ id: courses.id, title: courses.title, status: courses.status })
+    .from(courses)
+    .where(eq(courses.instructorId, instructorId))
+    .orderBy(courses.title)
+    .all();
+
+  const courseIds = ownedCourses.map((course) => course.id);
+  const hasCourses = courseIds.length > 0;
+
+  const studentCounts = hasCourses
+    ? getStudentCounts(courseIds)
+    : new Map<number, number>();
+  const ratingAggregates = hasCourses
+    ? getRatingAggregates(courseIds)
+    : new Map<number, RatingAggregate>();
+  const revenue = hasCourses ? getRevenue(courseIds) : new Map<number, number>();
+
+  const totalRating: RatingAggregate = { sum: 0, count: 0 };
+  let totalStudents = 0;
+  let totalRevenueCents = 0;
+
+  const courseAnalytics: CourseAnalytics[] = ownedCourses.map((course) => {
+    const students = studentCounts.get(course.id) ?? 0;
+    const rating = ratingAggregates.get(course.id) ?? { sum: 0, count: 0 };
+    const revenueCents = revenue.get(course.id) ?? 0;
+
+    totalStudents += students;
+    totalRating.sum += rating.sum;
+    totalRating.count += rating.count;
+    totalRevenueCents += revenueCents;
+
+    return {
+      ...course,
+      students,
+      rating: toRatingSummary(rating),
+      revenueCents,
+    };
+  });
+
+  return {
+    totals: {
+      students: totalStudents,
+      rating: toRatingSummary(totalRating),
+      revenueCents: totalRevenueCents,
+    },
+    courses: courseAnalytics,
+  };
+}

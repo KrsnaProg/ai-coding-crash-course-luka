@@ -74,3 +74,14 @@ export function formatDuration(
   }
   return `${mStr}m`;
 }
+
+/**
+ * Format an amount in cents as dollars with thousands separators, e.g.
+ * 124950 → "$1,249.50". Unlike formatPrice, zero renders as "$0.00".
+ */
+export function formatCurrency(cents: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(cents / 100);
+}

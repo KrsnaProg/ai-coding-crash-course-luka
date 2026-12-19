@@ -7,6 +7,7 @@ import type {
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { CourseStatusBadge } from "~/components/course-status-badge";
+import { GenderDonutChart } from "~/components/gender-donut-chart";
 import { CourseStatus } from "~/db/schema";
 import { formatCurrency } from "~/lib/utils";
 
@@ -51,7 +52,7 @@ export function InstructorAnalyticsView({
 }: {
   analytics: InstructorAnalytics;
 }) {
-  const { totals, courses } = analytics;
+  const { totals, courses, gender } = analytics;
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
@@ -65,9 +66,7 @@ export function InstructorAnalyticsView({
 
       <div className="mb-8">
         <h1 className="text-3xl font-bold">Dashboard</h1>
-        <p className="mt-1 text-muted-foreground">
-          How your courses are doing
-        </p>
+        <p className="mt-1 text-muted-foreground">How your courses are doing</p>
       </div>
 
       {courses.length === 0 ? (
@@ -86,29 +85,32 @@ export function InstructorAnalyticsView({
         </div>
       ) : (
         <div className="space-y-8">
-          <div className="grid gap-4 sm:grid-cols-3">
-            <SummaryCard
-              title="Students"
-              value={totals.students.toLocaleString("en-US")}
-              icon={<Users className="size-4 text-muted-foreground" />}
-            />
-            <SummaryCard
-              title="Average rating"
-              value={
-                totals.rating.average === null
-                  ? "No reviews yet"
-                  : totals.rating.average.toFixed(1)
-              }
-              detail={`${totals.rating.count} ${
-                totals.rating.count === 1 ? "rating" : "ratings"
-              }`}
-              icon={<Star className="size-4 text-muted-foreground" />}
-            />
-            <SummaryCard
-              title="Revenue"
-              value={formatCurrency(totals.revenueCents)}
-              icon={<DollarSign className="size-4 text-muted-foreground" />}
-            />
+          <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid content-start gap-4 sm:grid-cols-3 lg:col-span-2 lg:grid-cols-2">
+              <SummaryCard
+                title="Students"
+                value={totals.students.toLocaleString("en-US")}
+                icon={<Users className="size-4 text-muted-foreground" />}
+              />
+              <SummaryCard
+                title="Average rating"
+                value={
+                  totals.rating.average === null
+                    ? "No reviews yet"
+                    : totals.rating.average.toFixed(1)
+                }
+                detail={`${totals.rating.count} ${
+                  totals.rating.count === 1 ? "rating" : "ratings"
+                }`}
+                icon={<Star className="size-4 text-muted-foreground" />}
+              />
+              <SummaryCard
+                title="Revenue"
+                value={formatCurrency(totals.revenueCents)}
+                icon={<DollarSign className="size-4 text-muted-foreground" />}
+              />
+            </div>
+            <GenderDonutChart gender={gender} courses={courses} />
           </div>
 
           <Card>

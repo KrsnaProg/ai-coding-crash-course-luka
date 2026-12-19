@@ -13,7 +13,7 @@ vi.mock("~/db", () => ({
 
 // Import after mock so the modules pick up our test db
 import { getInstructorAnalytics } from "./instructorAnalyticsService";
-import { createUser } from "./userService";
+import { createUser, updateUser } from "./userService";
 import { enrollUser } from "./enrollmentService";
 import { rateCourse } from "./courseRatingService";
 import { createPurchase, createTeamPurchase } from "./purchaseService";
@@ -72,6 +72,15 @@ function courseEntry(
   const entry = analytics.courses.find((c) => c.id === courseId);
   if (!entry) throw new Error(`Course ${courseId} missing from analytics`);
   return entry;
+}
+
+function genderFor(
+  analytics: ReturnType<typeof getInstructorAnalytics>,
+  courseId: number
+) {
+  const entry = analytics.gender.byCourse.find((c) => c.courseId === courseId);
+  if (!entry) throw new Error(`Course ${courseId} missing from gender counts`);
+  return { female: entry.female, male: entry.male };
 }
 
 describe("instructorAnalyticsService", () => {
@@ -208,6 +217,96 @@ describe("instructorAnalyticsService", () => {
     });
   });
 
+  describe("gender", () => {
+    it("counts female and male students per course", () => {
+      const second = createCourse("Second Course", "second-course");
+      const male = createStudent(
+        "Male Student",
+        "male@example.com",
+        schema.Gender.Male
+      );
+      const female = createStudent("Female Student", "female@example.com");
+
+      enrollUser(base.user.id, base.course.id, false, false); // female
+      enrollUser(male.id, base.course.id, false, false);
+      enrollUser(female.id, base.course.id, false, false);
+      enrollUser(male.id, second.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(genderFor(analytics, base.course.id)).toEqual({
+        female: 2,
+        male: 1,
+      });
+      expect(genderFor(analytics, second.id)).toEqual({ female: 0, male: 1 });
+    });
+
+    it("counts a student enrolled in two courses once in the combined counts", () => {
+      const second = createCourse("Second Course", "second-course");
+      const male = createStudent(
+        "Male Student",
+        "male@example.com",
+        schema.Gender.Male
+      );
+
+      enrollUser(base.user.id, base.course.id, false, false); // female
+      enrollUser(base.user.id, second.id, false, false);
+      enrollUser(male.id, second.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.gender.all).toEqual({ female: 1, male: 1 });
+    });
+
+    it("reflects a student's changed gender", () => {
+      enrollUser(base.user.id, base.course.id, false, false);
+      updateUser(
+        base.user.id,
+        base.user.name,
+        base.user.email,
+        null,
+        schema.Gender.Male
+      );
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(genderFor(analytics, base.course.id)).toEqual({
+        female: 0,
+        male: 1,
+      });
+      expect(analytics.gender.all).toEqual({ female: 0, male: 1 });
+    });
+
+    it("excludes students of other instructors' courses", () => {
+      const otherInstructor = createUser(
+        "Other Instructor",
+        "other-instructor@example.com",
+        schema.UserRole.Instructor,
+        null,
+        schema.Gender.Male
+      );
+      const foreign = createCourse(
+        "Foreign Course",
+        "foreign-course",
+        otherInstructor.id
+      );
+      const male = createStudent(
+        "Male Student",
+        "male@example.com",
+        schema.Gender.Male
+      );
+      enrollUser(base.user.id, base.course.id, false, false); // female
+      enrollUser(male.id, foreign.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.gender.all).toEqual({ female: 1, male: 0 });
+      expect(analytics.gender.byCourse.map((c) => c.courseId)).toEqual([
+        base.course.id,
+      ]);
+    });
+  });
+
   describe("ownership", () => {
     it("excludes other instructors' courses and the data on them", () => {
       const otherInstructor = createUser(
@@ -292,6 +391,7 @@ describe("instructorAnalyticsService", () => {
           revenueCents: 0,
         },
         courses: [],
+        gender: { all: { female: 0, male: 0 }, byCourse: [] },
       });
     });
   });

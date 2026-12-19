@@ -18,8 +18,12 @@ import { enrollUser } from "./enrollmentService";
 import { rateCourse } from "./courseRatingService";
 import { createPurchase, createTeamPurchase } from "./purchaseService";
 
-function createStudent(name: string, email: string) {
-  return createUser(name, email, schema.UserRole.Student, null);
+function createStudent(
+  name: string,
+  email: string,
+  gender = schema.Gender.Female
+) {
+  return createUser(name, email, schema.UserRole.Student, null, gender);
 }
 
 function createCourse(
@@ -135,7 +139,8 @@ describe("instructorAnalyticsService", () => {
         "Other Instructor",
         "other-instructor@example.com",
         schema.UserRole.Instructor,
-        null
+        null,
+        schema.Gender.Male
       );
       const foreign = createCourse(
         "Foreign Course",
@@ -194,7 +199,8 @@ describe("instructorAnalyticsService", () => {
         "New Instructor",
         "new-instructor@example.com",
         schema.UserRole.Instructor,
-        null
+        null,
+        schema.Gender.Male
       );
 
       const analytics = getInstructorAnalytics(newInstructor.id);

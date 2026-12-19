@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import {
   BarChart3,
   CircleCheck,
+  Clock,
   DollarSign,
   Plus,
   Star,
@@ -29,6 +30,16 @@ function formatRating(rating: RatingSummary) {
 function formatCompletionRate(completion: CompletionSummary) {
   if (completion.rate === null) return "—";
   return `${Math.round(completion.rate * 100)}%`;
+}
+
+/**
+ * Whole minutes, switching to hours with one decimal above 120 minutes,
+ * e.g. 2700 → "45 min", 45000 → "12.5 h".
+ */
+function formatWatchTime(seconds: number) {
+  const minutes = Math.round(seconds / 60);
+  if (minutes <= 120) return `${minutes.toLocaleString("en-US")} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
 }
 
 function SummaryCard({
@@ -106,6 +117,11 @@ export function InstructorAnalyticsView({
                 icon={<Users className="size-4 text-muted-foreground" />}
               />
               <SummaryCard
+                title="Minutes watched"
+                value={formatWatchTime(totals.secondsWatched)}
+                icon={<Clock className="size-4 text-muted-foreground" />}
+              />
+              <SummaryCard
                 title="Average rating"
                 value={
                   totals.rating.average === null
@@ -123,11 +139,14 @@ export function InstructorAnalyticsView({
                 detail={`${totals.completion.completed} of ${totals.students} completed`}
                 icon={<CircleCheck className="size-4 text-muted-foreground" />}
               />
-              <SummaryCard
-                title="Revenue"
-                value={formatCurrency(totals.revenueCents)}
-                icon={<DollarSign className="size-4 text-muted-foreground" />}
-              />
+              {/* Fifth card spans the row so the 2-column grid stays even. */}
+              <div className="sm:col-span-2">
+                <SummaryCard
+                  title="Revenue"
+                  value={formatCurrency(totals.revenueCents)}
+                  icon={<DollarSign className="size-4 text-muted-foreground" />}
+                />
+              </div>
             </div>
             <GenderDonutChart gender={gender} courses={courses} />
           </div>
@@ -142,6 +161,9 @@ export function InstructorAnalyticsView({
                   <tr className="border-b text-left text-muted-foreground">
                     <th className="pb-2 font-medium">Course</th>
                     <th className="pb-2 text-right font-medium">Students</th>
+                    <th className="pb-2 text-right font-medium">
+                      Minutes watched
+                    </th>
                     <th className="pb-2 text-right font-medium">Rating</th>
                     <th className="pb-2 text-right font-medium">
                       Completion rate
@@ -167,6 +189,9 @@ export function InstructorAnalyticsView({
                       </td>
                       <td className="py-3 text-right">
                         {course.students.toLocaleString("en-US")}
+                      </td>
+                      <td className="py-3 text-right">
+                        {formatWatchTime(course.secondsWatched)}
                       </td>
                       <td className="py-3 text-right">
                         {formatRating(course.rating)}

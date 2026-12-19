@@ -11,6 +11,7 @@ import {
   modules,
   purchases,
   users,
+  videoWatchEvents,
   type CourseStatus,
 } from "~/db/schema";
 
@@ -36,6 +37,11 @@ export type CompletionSummary = {
 export type CourseMetrics = {
   /** Enrollments — a student in two courses counts twice in the totals. */
   students: number;
+  /**
+   * Estimated seconds of video watched: per student and lesson, the furthest
+   * position reached, capped at the lesson length when it has one.
+   */
+  secondsWatched: number;
   rating: RatingSummary;
   completion: CompletionSummary;
   /** Sum of amounts actually paid, in cents (team purchases included). */
@@ -150,6 +156,40 @@ function getStudentCounts(courseIds: number[]) {
   return new Map(rows.map((row) => [row.courseId, row.count]));
 }
 
+function getSecondsWatched(courseIds: number[]) {
+  // Furthest position reached by each student in each lesson, so repeated
+  // events for the same student and lesson are counted once.
+  const furthest = db
+    .select({
+      lessonId: videoWatchEvents.lessonId,
+      furthestSeconds: sql<number>`max(${videoWatchEvents.positionSeconds})`.as(
+        "furthest_seconds"
+      ),
+    })
+    .from(videoWatchEvents)
+    .groupBy(videoWatchEvents.userId, videoWatchEvents.lessonId)
+    .as("furthest");
+
+  const rows = db
+    .select({
+      courseId: modules.courseId,
+      total: sql<number>`sum(
+        case
+          when ${lessons.durationMinutes} is null then ${furthest.furthestSeconds}
+          else min(${furthest.furthestSeconds}, ${lessons.durationMinutes} * 60)
+        end
+      )`,
+    })
+    .from(furthest)
+    .innerJoin(lessons, eq(lessons.id, furthest.lessonId))
+    .innerJoin(modules, eq(modules.id, lessons.moduleId))
+    .where(inArray(modules.courseId, courseIds))
+    .groupBy(modules.courseId)
+    .all();
+
+  return new Map(rows.map((row) => [row.courseId, row.total]));
+}
+
 function getRatingAggregates(courseIds: number[]) {
   const rows = db
     .select({
@@ -236,6 +276,9 @@ export function getInstructorAnalytics(
   const studentCounts = hasCourses
     ? getStudentCounts(courseIds)
     : new Map<number, number>();
+  const secondsWatched = hasCourses
+    ? getSecondsWatched(courseIds)
+    : new Map<number, number>();
   const ratingAggregates = hasCourses
     ? getRatingAggregates(courseIds)
     : new Map<number, RatingAggregate>();
@@ -248,16 +291,19 @@ export function getInstructorAnalytics(
 
   const totalRating: RatingAggregate = { sum: 0, count: 0 };
   let totalStudents = 0;
+  let totalSecondsWatched = 0;
   let totalRevenueCents = 0;
   let totalCompleted = 0;
 
   const courseAnalytics: CourseAnalytics[] = ownedCourses.map((course) => {
     const students = studentCounts.get(course.id) ?? 0;
+    const watched = secondsWatched.get(course.id) ?? 0;
     const rating = ratingAggregates.get(course.id) ?? { sum: 0, count: 0 };
     const revenueCents = revenue.get(course.id) ?? 0;
     const completed = completedCounts.get(course.id) ?? 0;
 
     totalStudents += students;
+    totalSecondsWatched += watched;
     totalRating.sum += rating.sum;
     totalRating.count += rating.count;
     totalRevenueCents += revenueCents;
@@ -266,6 +312,7 @@ export function getInstructorAnalytics(
     return {
       ...course,
       students,
+      secondsWatched: watched,
       rating: toRatingSummary(rating),
       completion: toCompletionSummary(completed, students),
       revenueCents,
@@ -275,6 +322,7 @@ export function getInstructorAnalytics(
   return {
     totals: {
       students: totalStudents,
+      secondsWatched: totalSecondsWatched,
       rating: toRatingSummary(totalRating),
       completion: toCompletionSummary(totalCompleted, totalStudents),
       revenueCents: totalRevenueCents,

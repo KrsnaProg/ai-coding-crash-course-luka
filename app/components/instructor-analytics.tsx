@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { BarChart3, DollarSign, Plus, Star, Users } from "lucide-react";
+import { BarChart3, Clock, DollarSign, Plus, Star, Users } from "lucide-react";
 import type {
   InstructorAnalytics,
   RatingSummary,
@@ -15,6 +15,16 @@ function formatRating(rating: RatingSummary) {
   return `${rating.average.toFixed(1)} (${rating.count} ${
     rating.count === 1 ? "rating" : "ratings"
   })`;
+}
+
+/**
+ * Whole minutes, switching to hours with one decimal above 120 minutes,
+ * e.g. 2700 → "45 min", 45000 → "12.5 h".
+ */
+function formatWatchTime(seconds: number) {
+  const minutes = Math.round(seconds / 60);
+  if (minutes <= 120) return `${minutes.toLocaleString("en-US")} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
 }
 
 function SummaryCard({
@@ -65,9 +75,7 @@ export function InstructorAnalyticsView({
 
       <div className="mb-8">
         <h1 className="text-3xl font-bold">Dashboard</h1>
-        <p className="mt-1 text-muted-foreground">
-          How your courses are doing
-        </p>
+        <p className="mt-1 text-muted-foreground">How your courses are doing</p>
       </div>
 
       {courses.length === 0 ? (
@@ -86,11 +94,16 @@ export function InstructorAnalyticsView({
         </div>
       ) : (
         <div className="space-y-8">
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <SummaryCard
               title="Students"
               value={totals.students.toLocaleString("en-US")}
               icon={<Users className="size-4 text-muted-foreground" />}
+            />
+            <SummaryCard
+              title="Minutes watched"
+              value={formatWatchTime(totals.secondsWatched)}
+              icon={<Clock className="size-4 text-muted-foreground" />}
             />
             <SummaryCard
               title="Average rating"
@@ -121,6 +134,9 @@ export function InstructorAnalyticsView({
                   <tr className="border-b text-left text-muted-foreground">
                     <th className="pb-2 font-medium">Course</th>
                     <th className="pb-2 text-right font-medium">Students</th>
+                    <th className="pb-2 text-right font-medium">
+                      Minutes watched
+                    </th>
                     <th className="pb-2 text-right font-medium">Rating</th>
                     <th className="pb-2 text-right font-medium">Revenue</th>
                   </tr>
@@ -143,6 +159,9 @@ export function InstructorAnalyticsView({
                       </td>
                       <td className="py-3 text-right">
                         {course.students.toLocaleString("en-US")}
+                      </td>
+                      <td className="py-3 text-right">
+                        {formatWatchTime(course.secondsWatched)}
                       </td>
                       <td className="py-3 text-right">
                         {formatRating(course.rating)}

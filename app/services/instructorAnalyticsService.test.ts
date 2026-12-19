@@ -17,6 +17,9 @@ import { createUser } from "./userService";
 import { enrollUser } from "./enrollmentService";
 import { rateCourse } from "./courseRatingService";
 import { createPurchase, createTeamPurchase } from "./purchaseService";
+import { createModule } from "./moduleService";
+import { createLesson } from "./lessonService";
+import { logWatchEvent } from "./videoTrackingService";
 
 function createStudent(
   name: string,
@@ -45,6 +48,21 @@ function createCourse(
     })
     .returning()
     .get();
+}
+
+function createVideoLesson(
+  courseId: number,
+  durationMinutes: number | null = 10
+) {
+  const mod = createModule(courseId, "Module", null);
+  return createLesson(
+    mod.id,
+    "Video Lesson",
+    null,
+    "https://example.com/video.mp4",
+    null,
+    durationMinutes
+  );
 }
 
 function courseEntry(
@@ -76,6 +94,63 @@ describe("instructorAnalyticsService", () => {
       expect(courseEntry(analytics, base.course.id).students).toBe(2);
       expect(courseEntry(analytics, second.id).students).toBe(1);
       expect(analytics.totals.students).toBe(3);
+    });
+  });
+
+  describe("minutes watched", () => {
+    it("uses the furthest position reached per student and lesson", () => {
+      const lesson = createVideoLesson(base.course.id);
+
+      logWatchEvent(base.user.id, lesson.id, "play", 0);
+      logWatchEvent(base.user.id, lesson.id, "pause", 240);
+      logWatchEvent(base.user.id, lesson.id, "seek", 120);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).secondsWatched).toBe(240);
+      expect(analytics.totals.secondsWatched).toBe(240);
+    });
+
+    it("does not double-count repeated events, but sums across students, lessons and courses", () => {
+      const second = createCourse("Second Course", "second-course");
+      const other = createStudent("Other Student", "other@example.com");
+      const lessonA = createVideoLesson(base.course.id);
+      const lessonB = createVideoLesson(base.course.id);
+      const lessonC = createVideoLesson(second.id);
+
+      // Same student, same lesson, same position several times → 300 once.
+      logWatchEvent(base.user.id, lessonA.id, "pause", 300);
+      logWatchEvent(base.user.id, lessonA.id, "pause", 300);
+      logWatchEvent(base.user.id, lessonA.id, "ended", 300);
+      logWatchEvent(other.id, lessonA.id, "pause", 60);
+      logWatchEvent(base.user.id, lessonB.id, "pause", 90);
+      logWatchEvent(base.user.id, lessonC.id, "pause", 30);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).secondsWatched).toBe(450);
+      expect(courseEntry(analytics, second.id).secondsWatched).toBe(30);
+      expect(analytics.totals.secondsWatched).toBe(480);
+    });
+
+    it("caps the furthest position at the lesson length", () => {
+      const lesson = createVideoLesson(base.course.id, 5);
+
+      logWatchEvent(base.user.id, lesson.id, "pause", 999);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).secondsWatched).toBe(300);
+    });
+
+    it("uses the raw position when the lesson has no duration", () => {
+      const lesson = createVideoLesson(base.course.id, null);
+
+      logWatchEvent(base.user.id, lesson.id, "pause", 999);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(courseEntry(analytics, base.course.id).secondsWatched).toBe(999);
     });
   });
 
@@ -150,12 +225,15 @@ describe("instructorAnalyticsService", () => {
       enrollUser(base.user.id, foreign.id, false, false);
       rateCourse(base.user.id, foreign.id, 1);
       createPurchase(base.user.id, foreign.id, 9999, "US");
+      const foreignLesson = createVideoLesson(foreign.id);
+      logWatchEvent(base.user.id, foreignLesson.id, "pause", 120);
 
       const analytics = getInstructorAnalytics(base.instructor.id);
 
       expect(analytics.courses.map((c) => c.id)).toEqual([base.course.id]);
       expect(analytics.totals).toEqual({
         students: 0,
+        secondsWatched: 0,
         rating: { average: null, count: 0 },
         revenueCents: 0,
       });
@@ -184,6 +262,7 @@ describe("instructorAnalyticsService", () => {
         title: "Draft Course",
         status: schema.CourseStatus.Draft,
         students: 0,
+        secondsWatched: 0,
         rating: { average: null, count: 0 },
         revenueCents: 0,
       });
@@ -208,6 +287,7 @@ describe("instructorAnalyticsService", () => {
       expect(analytics).toEqual({
         totals: {
           students: 0,
+          secondsWatched: 0,
           rating: { average: null, count: 0 },
           revenueCents: 0,
         },

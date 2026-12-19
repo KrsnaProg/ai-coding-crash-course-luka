@@ -5,6 +5,8 @@ import type {
   GenderBreakdown,
   GenderCounts,
 } from "~/services/instructorAnalyticsService";
+import { genders, type Gender } from "~/db/schema";
+import { genderLabels } from "~/lib/gender";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   ChartContainer,
@@ -22,12 +24,21 @@ import {
 
 const ALL_COURSES = "all";
 
-const chartConfig = {
-  female: { label: "Female", color: "var(--chart-1)" },
-  male: { label: "Male", color: "var(--chart-2)" },
-} satisfies ChartConfig;
+const emptyCounts = Object.fromEntries(
+  genders.map((gender) => [gender, 0])
+) as GenderCounts;
 
-const slices = ["female", "male"] as const;
+// One slice per gender, coloured --chart-1, --chart-2, … in display order.
+const sliceColors = Object.fromEntries(
+  genders.map((gender, index) => [gender, `var(--chart-${index + 1})`])
+) as Record<Gender, string>;
+
+const chartConfig: ChartConfig = Object.fromEntries(
+  genders.map((gender) => [
+    gender,
+    { label: genderLabels[gender], color: sliceColors[gender] },
+  ])
+);
 
 function formatPercent(count: number, total: number) {
   return `${Math.round((count / total) * 100)}%`;
@@ -46,12 +57,10 @@ export function GenderDonutChart({
   const counts: GenderCounts =
     selected === ALL_COURSES
       ? gender.all
-      : (gender.byCourse.find((c) => String(c.courseId) === selected) ?? {
-          female: 0,
-          male: 0,
-        });
-  const total = counts.female + counts.male;
-  const data = slices.map((key) => ({ gender: key, count: counts[key] }));
+      : (gender.byCourse.find((c) => String(c.courseId) === selected) ??
+        emptyCounts);
+  const data = genders.map((key) => ({ gender: key, count: counts[key] }));
+  const total = data.reduce((sum, slice) => sum + slice.count, 0);
 
   return (
     <Card className="flex flex-col">
@@ -103,13 +112,13 @@ export function GenderDonutChart({
               </PieChart>
             </ChartContainer>
             <ul className="mt-2 flex gap-4 text-sm">
-              {slices.map((key) => (
+              {genders.map((key) => (
                 <li key={key} className="flex items-center gap-1.5">
                   <span
                     className="size-2.5 rounded-sm"
-                    style={{ backgroundColor: chartConfig[key].color }}
+                    style={{ backgroundColor: sliceColors[key] }}
                   />
-                  <span>{chartConfig[key].label}</span>
+                  <span>{genderLabels[key]}</span>
                   <span className="text-muted-foreground">
                     {formatPercent(counts[key], total)} ({counts[key]})
                   </span>

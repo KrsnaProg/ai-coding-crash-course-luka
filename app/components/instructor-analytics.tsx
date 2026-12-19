@@ -18,28 +18,24 @@ import { Button } from "~/components/ui/button";
 import { CourseStatusBadge } from "~/components/course-status-badge";
 import { GenderDonutChart } from "~/components/gender-donut-chart";
 import { CourseStatus } from "~/db/schema";
-import { formatCurrency } from "~/lib/utils";
+import { formatCurrency, formatWatchTime } from "~/lib/utils";
+
+function formatRatingCount(count: number) {
+  return `${count} ${count === 1 ? "rating" : "ratings"}`;
+}
+
+function formatAverageRating(rating: RatingSummary) {
+  return rating.average === null ? "No reviews yet" : rating.average.toFixed(1);
+}
 
 function formatRating(rating: RatingSummary) {
-  if (rating.average === null) return "No reviews yet";
-  return `${rating.average.toFixed(1)} (${rating.count} ${
-    rating.count === 1 ? "rating" : "ratings"
-  })`;
+  if (rating.average === null) return formatAverageRating(rating);
+  return `${formatAverageRating(rating)} (${formatRatingCount(rating.count)})`;
 }
 
 function formatCompletionRate(completion: CompletionSummary) {
   if (completion.rate === null) return "—";
   return `${Math.round(completion.rate * 100)}%`;
-}
-
-/**
- * Whole minutes, switching to hours with one decimal above 120 minutes,
- * e.g. 2700 → "45 min", 45000 → "12.5 h".
- */
-function formatWatchTime(seconds: number) {
-  const minutes = Math.round(seconds / 60);
-  if (minutes <= 120) return `${minutes.toLocaleString("en-US")} min`;
-  return `${(seconds / 3600).toFixed(1)} h`;
 }
 
 function SummaryCard({
@@ -123,14 +119,8 @@ export function InstructorAnalyticsView({
               />
               <SummaryCard
                 title="Average rating"
-                value={
-                  totals.rating.average === null
-                    ? "No reviews yet"
-                    : totals.rating.average.toFixed(1)
-                }
-                detail={`${totals.rating.count} ${
-                  totals.rating.count === 1 ? "rating" : "ratings"
-                }`}
+                value={formatAverageRating(totals.rating)}
+                detail={formatRatingCount(totals.rating.count)}
                 icon={<Star className="size-4 text-muted-foreground" />}
               />
               <SummaryCard

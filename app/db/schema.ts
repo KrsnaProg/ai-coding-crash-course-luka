@@ -21,6 +21,9 @@ export enum Gender {
   Male = "male",
 }
 
+/** Every gender, in display order — derive lists, labels and checks from this. */
+export const genders = Object.values(Gender);
+
 export enum CourseStatus {
   Draft = "draft",
   Published = "published",
@@ -60,7 +63,10 @@ export const users = sqliteTable(
       .$defaultFn(() => new Date().toISOString()),
   },
   (table) => [
-    check("users_gender_check", sql`${table.gender} IN ('female', 'male')`),
+    check(
+      "users_gender_check",
+      sql`${table.gender} IN (${sql.raw(genders.map((g) => `'${g}'`).join(", "))})`
+    ),
   ]
 );
 

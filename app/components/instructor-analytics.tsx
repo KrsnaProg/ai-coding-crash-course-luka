@@ -1,6 +1,14 @@
 import { Link } from "react-router";
-import { BarChart3, DollarSign, Plus, Star, Users } from "lucide-react";
+import {
+  BarChart3,
+  CircleCheck,
+  DollarSign,
+  Plus,
+  Star,
+  Users,
+} from "lucide-react";
 import type {
+  CompletionSummary,
   InstructorAnalytics,
   RatingSummary,
 } from "~/services/instructorAnalyticsService";
@@ -15,6 +23,11 @@ function formatRating(rating: RatingSummary) {
   return `${rating.average.toFixed(1)} (${rating.count} ${
     rating.count === 1 ? "rating" : "ratings"
   })`;
+}
+
+function formatCompletionRate(completion: CompletionSummary) {
+  if (completion.rate === null) return "—";
+  return `${Math.round(completion.rate * 100)}%`;
 }
 
 function SummaryCard({
@@ -65,9 +78,7 @@ export function InstructorAnalyticsView({
 
       <div className="mb-8">
         <h1 className="text-3xl font-bold">Dashboard</h1>
-        <p className="mt-1 text-muted-foreground">
-          How your courses are doing
-        </p>
+        <p className="mt-1 text-muted-foreground">How your courses are doing</p>
       </div>
 
       {courses.length === 0 ? (
@@ -86,7 +97,7 @@ export function InstructorAnalyticsView({
         </div>
       ) : (
         <div className="space-y-8">
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <SummaryCard
               title="Students"
               value={totals.students.toLocaleString("en-US")}
@@ -103,6 +114,12 @@ export function InstructorAnalyticsView({
                 totals.rating.count === 1 ? "rating" : "ratings"
               }`}
               icon={<Star className="size-4 text-muted-foreground" />}
+            />
+            <SummaryCard
+              title="Completion rate"
+              value={formatCompletionRate(totals.completion)}
+              detail={`${totals.completion.completed} of ${totals.students} completed`}
+              icon={<CircleCheck className="size-4 text-muted-foreground" />}
             />
             <SummaryCard
               title="Revenue"
@@ -122,6 +139,9 @@ export function InstructorAnalyticsView({
                     <th className="pb-2 font-medium">Course</th>
                     <th className="pb-2 text-right font-medium">Students</th>
                     <th className="pb-2 text-right font-medium">Rating</th>
+                    <th className="pb-2 text-right font-medium">
+                      Completion rate
+                    </th>
                     <th className="pb-2 text-right font-medium">Revenue</th>
                   </tr>
                 </thead>
@@ -146,6 +166,9 @@ export function InstructorAnalyticsView({
                       </td>
                       <td className="py-3 text-right">
                         {formatRating(course.rating)}
+                      </td>
+                      <td className="py-3 text-right">
+                        {formatCompletionRate(course.completion)}
                       </td>
                       <td className="py-3 text-right">
                         {formatCurrency(course.revenueCents)}

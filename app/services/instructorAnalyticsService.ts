@@ -1,9 +1,13 @@
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
   courseRatings,
   courses,
   enrollments,
+  lessonProgress,
+  lessons,
+  LessonProgressStatus,
+  modules,
   purchases,
   type CourseStatus,
 } from "~/db/schema";
@@ -20,10 +24,18 @@ export type RatingSummary = {
   count: number;
 };
 
+export type CompletionSummary = {
+  /** Enrollments whose student has completed every lesson in the course. */
+  completed: number;
+  /** completed ÷ enrollments (0–1), or null when there are no enrollments. */
+  rate: number | null;
+};
+
 export type CourseMetrics = {
   /** Enrollments — a student in two courses counts twice in the totals. */
   students: number;
   rating: RatingSummary;
+  completion: CompletionSummary;
   /** Sum of amounts actually paid, in cents (team purchases included). */
   revenueCents: number;
 };
@@ -50,6 +62,69 @@ function toRatingSummary({ sum, count }: RatingAggregate): RatingSummary {
     average: count === 0 ? null : roundToOneDecimal(sum / count),
     count,
   };
+}
+
+function toCompletionSummary(
+  completed: number,
+  students: number
+): CompletionSummary {
+  return { completed, rate: students === 0 ? null : completed / students };
+}
+
+// An enrollment is completed when the student has a completed lesson-progress
+// record for every lesson in the course. `enrollments.completedAt` is not used
+// because nothing in the app sets it. A course with no lessons never completes.
+function getCompletedCounts(courseIds: number[]) {
+  const lessonCounts = db
+    .select({
+      courseId: modules.courseId,
+      total: sql<number>`count(*)`.as("total"),
+    })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(inArray(modules.courseId, courseIds))
+    .groupBy(modules.courseId)
+    .as("lesson_counts");
+
+  const completedByStudent = db
+    .select({
+      userId: lessonProgress.userId,
+      courseId: modules.courseId,
+      done: sql<number>`count(distinct ${lessonProgress.lessonId})`.as("done"),
+    })
+    .from(lessonProgress)
+    .innerJoin(lessons, eq(lessonProgress.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(
+      and(
+        inArray(modules.courseId, courseIds),
+        eq(lessonProgress.status, LessonProgressStatus.Completed)
+      )
+    )
+    .groupBy(lessonProgress.userId, modules.courseId)
+    .as("completed_by_student");
+
+  const rows = db
+    .select({ courseId: enrollments.courseId, count: sql<number>`count(*)` })
+    .from(enrollments)
+    .innerJoin(lessonCounts, eq(lessonCounts.courseId, enrollments.courseId))
+    .innerJoin(
+      completedByStudent,
+      and(
+        eq(completedByStudent.userId, enrollments.userId),
+        eq(completedByStudent.courseId, enrollments.courseId)
+      )
+    )
+    .where(
+      and(
+        inArray(enrollments.courseId, courseIds),
+        eq(completedByStudent.done, lessonCounts.total)
+      )
+    )
+    .groupBy(enrollments.courseId)
+    .all();
+
+  return new Map(rows.map((row) => [row.courseId, row.count]));
 }
 
 function getStudentCounts(courseIds: number[]) {
@@ -113,26 +188,35 @@ export function getInstructorAnalytics(
   const ratingAggregates = hasCourses
     ? getRatingAggregates(courseIds)
     : new Map<number, RatingAggregate>();
-  const revenue = hasCourses ? getRevenue(courseIds) : new Map<number, number>();
+  const revenue = hasCourses
+    ? getRevenue(courseIds)
+    : new Map<number, number>();
+  const completedCounts = hasCourses
+    ? getCompletedCounts(courseIds)
+    : new Map<number, number>();
 
   const totalRating: RatingAggregate = { sum: 0, count: 0 };
   let totalStudents = 0;
   let totalRevenueCents = 0;
+  let totalCompleted = 0;
 
   const courseAnalytics: CourseAnalytics[] = ownedCourses.map((course) => {
     const students = studentCounts.get(course.id) ?? 0;
     const rating = ratingAggregates.get(course.id) ?? { sum: 0, count: 0 };
     const revenueCents = revenue.get(course.id) ?? 0;
+    const completed = completedCounts.get(course.id) ?? 0;
 
     totalStudents += students;
     totalRating.sum += rating.sum;
     totalRating.count += rating.count;
     totalRevenueCents += revenueCents;
+    totalCompleted += completed;
 
     return {
       ...course,
       students,
       rating: toRatingSummary(rating),
+      completion: toCompletionSummary(completed, students),
       revenueCents,
     };
   });
@@ -141,6 +225,7 @@ export function getInstructorAnalytics(
     totals: {
       students: totalStudents,
       rating: toRatingSummary(totalRating),
+      completion: toCompletionSummary(totalCompleted, totalStudents),
       revenueCents: totalRevenueCents,
     },
     courses: courseAnalytics,
